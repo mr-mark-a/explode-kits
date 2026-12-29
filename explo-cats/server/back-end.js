@@ -42,12 +42,29 @@ function generateRoomCode() {
 }
 
 // Create initial deck
+function ensureDeckHasCards(room) {
+    if (room.deck.length > 0) return;
+
+    if (room.discardPile.length > 0) {
+        room.deck.push(...room.discardPile.splice(0, room.discardPile.length));
+        shuffleDeck(room.deck);
+        return;
+    }
+
+    const freshDeck = createDeck(room.players.length).map((card, i) => ({
+        ...card,
+        id: `${card.type}_refill_${Date.now()}_${i}`
+    }));
+    room.deck.push(...freshDeck);
+    shuffleDeck(room.deck);
+}
+
 function createDeck(playerCount) {
     const deck = [];
     
     // Add cards based on player count (according to official rules)
     const explodingKittens = 4; // Always start with 4 Exploding Kittens
-    const defuses = 6;
+    const defuses = 2;
     const nopes = 5;
     const skips = 4;
     const attacks = 4;
@@ -188,10 +205,7 @@ function performAITurn(roomCode, aiId) {
             broadcastGameState(roomCode);
         } else {
             // Draw a card
-            if (room.deck.length === 0) {
-                console.log(`${ai.name} - No cards to draw`);
-                return;
-            }
+            ensureDeckHasCards(room);
             
             const drawnCard = room.deck.pop();
             console.log(`${ai.name} drew ${drawnCard.type}`);
@@ -397,10 +411,7 @@ io.on('connection', (socket) => {
             return;
         }
         
-        if (room.deck.length === 0) {
-            socket.emit('error', 'No cards left in deck');
-            return;
-        }
+        ensureDeckHasCards(room);
         
         const drawnCard = room.deck.pop();
         const player = room.players.get(socket.id);
@@ -424,6 +435,7 @@ io.on('connection', (socket) => {
                 // Player explodes
                 player.alive = false;
                 player.hand = []; // Discard all cards
+                room.turnCount = 1; // End any remaining turns (e.g. from Attack) immediately
                 socket.emit('player-exploded');
                 
                 // Move to next player
@@ -482,6 +494,11 @@ io.on('connection', (socket) => {
                 room.discardPile.push(card);
                 room.turnCount = 2;
                 nextTurn(roomCode);
+                const attackedPlayer = room.players[room.currentPlayerIndex];
+                io.to(roomCode).emit('attack-played', {
+                    byPlayer: player.name,
+                    targetPlayer: attackedPlayer ? attackedPlayer.name : 'Next player'
+                });
                 break;
                 
             case CARD_TYPES.SHUFFLE:
