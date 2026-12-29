@@ -439,7 +439,7 @@ io.on('connection', (socket) => {
                 socket.emit('player-exploded');
                 
                 // Move to next player
-                nextTurn(roomCode);
+                nextTurn(roomCode, { currentExploded: true });
             }
         } else {
             player.hand.push(drawnCard);
@@ -466,6 +466,7 @@ io.on('connection', (socket) => {
         room.pendingAction = null;
         
         socket.emit('kitten-placed');
+        nextTurn(roomCode);
         broadcastGameState(roomCode);
     });
     
@@ -492,9 +493,10 @@ io.on('connection', (socket) => {
             case CARD_TYPES.ATTACK:
                 player.hand.splice(cardIndex, 1);
                 room.discardPile.push(card);
-                room.turnCount = 2;
-                nextTurn(roomCode);
-                const attackedPlayer = room.players[room.currentPlayerIndex];
+                nextTurn(roomCode, { forceAdvance: true, nextTurnCount: 2 });
+                const attackedPlayer = room.players.get(
+                    Array.from(room.players.keys()).filter(id => room.players.get(id).alive)[room.currentPlayerIndex]
+                );
                 io.to(roomCode).emit('attack-played', {
                     byPlayer: player.name,
                     targetPlayer: attackedPlayer ? attackedPlayer.name : 'Next player'
@@ -657,10 +659,11 @@ io.on('connection', (socket) => {
     });
 });
 
-function nextTurn(roomCode) {
+function nextTurn(roomCode, options = {}) {
     const room = rooms.get(roomCode);
     if (!room) return;
     
+    const { currentExploded = false, forceAdvance = false, nextTurnCount = 1 } = options;
     const playerIds = Array.from(room.players.keys()).filter(id => room.players.get(id).alive);
     
     if (playerIds.length <= 1) {
@@ -668,13 +671,18 @@ function nextTurn(roomCode) {
         return;
     }
     
-    room.turnCount--;
-    
-    if (room.turnCount <= 0) {
+    if (currentExploded) {
         room.turnCount = 1;
-        do {
+        room.currentPlayerIndex = room.currentPlayerIndex % playerIds.length;
+    } else if (forceAdvance) {
+        room.turnCount = nextTurnCount;
+        room.currentPlayerIndex = (room.currentPlayerIndex + 1) % playerIds.length;
+    } else {
+        room.turnCount--;
+        if (room.turnCount <= 0) {
+            room.turnCount = 1;
             room.currentPlayerIndex = (room.currentPlayerIndex + 1) % playerIds.length;
-        } while (!room.players.get(playerIds[room.currentPlayerIndex]).alive);
+        }
     }
     
     io.to(roomCode).emit('turn-changed', {
